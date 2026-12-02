@@ -122,6 +122,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     Scheduler_RunOnce();
+ 
   }
   /* USER CODE END 3 */
 }

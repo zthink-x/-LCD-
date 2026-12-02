@@ -50,8 +50,7 @@ if(APP_LCD_ENABLE)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         APP/menu/menu.c
         BSP/lcd/lcd_key.c
-        BSP/lcd/lcd_transmit.c
-        BSP/lcd/lcd_render.c
+        BSP/lcd/lcd.c
     )
 endif()
 

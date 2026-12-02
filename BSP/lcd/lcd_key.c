@@ -3,50 +3,61 @@
 #include "adc.h"
 
 /* DMA 只写首个半字。整个缓存行独占，失效操作不会丢弃相邻变量。 */
-static volatile uint16_t adc_line[16] __attribute__((section(".dma_buffer"), aligned(32)));
-static bool started;
-static LcdKey previous, held;
+static volatile uint16_t adc_raw[16] __attribute__((section(".dma_buffer"), aligned(32)));
+static LcdKey key_last = LCD_KEY_NONE;
 
-/* 保留本板 16 位 ADC 的实测区间和开区间端点。键间空隙视为松开。 */
-static LcdKey decode(uint16_t raw)
+/**
+ * 先校准再启动连续采集，失败返回 false。
+ */
+bool LcdKey_init(void)
 {
-    if (raw < 500u) return LCD_KEY_CENTER;
-    if (raw > 8000u  && raw < 18000u) return LCD_KEY_DOWN;
-    if (raw > 21000u && raw < 31000u) return LCD_KEY_UP;
-    if (raw > 33000u && raw < 43000u) return LCD_KEY_LEFT;
-    if (raw > 46000u && raw < 56000u) return LCD_KEY_RIGHT;
-    return LCD_KEY_NONE;
-}
-
-bool LcdKey_Init(void)
-{
-    if (started) return true;
+    //ADC校准然后启动DMA连续采集
     if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK ||
-        HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_line, 1) != HAL_OK) {
+        HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_raw, 1) != HAL_OK) 
+    {
         return false;
     }
-    /* 周期扫描只取最新值，DMA 错误中断仍由 HAL 处理。 */
+    // 禁止 DMA 半传输和传输完成中断，避免主循环被频繁打断。
     __HAL_DMA_DISABLE_IT(hadc1.DMA_Handle, DMA_IT_HT | DMA_IT_TC);
-    started = true;
+
     return true;
 }
 
-LcdKeySample LcdKey_Scan(void)
+/**
+ * 解析ADC值为按键值
+ */
+static LcdKey GetKey(uint16_t key_raw)
 {
+    if (key_raw < 500u) return LCD_KEY_CENTER;
+    else if (key_raw > 8000u  && key_raw < 18000u) return LCD_KEY_DOWN;
+    else if (key_raw > 21000u && key_raw < 31000u) return LCD_KEY_UP;
+    else if (key_raw > 33000u && key_raw < 43000u) return LCD_KEY_LEFT;
+    else if (key_raw > 46000u && key_raw < 56000u) return LCD_KEY_RIGHT;
+    return LCD_KEY_NONE;
+}
+
+/**
+ * 扫描按键。返回值包含原始 ADC 样本、当前按住的键和新按下的键。若 ADC 还未启动或 DMA 错误，则报告 NONE。
+ */
+LcdKey LcdKey_Scan(void)
+{
+    // 仅在 ADC 已启动且无错误时才使用 DMA 缓冲，否则丢弃历史消抖状态。
     if (!started || HAL_ADC_GetError(&hadc1) != HAL_ADC_ERROR_NONE) {
-        held = previous = LCD_KEY_NONE;
-        return (LcdKeySample){0};
+        return LCD_KEY_NONE;
     }
-    if (SCB->CCR & SCB_CCR_DC_Msk) {
-        SCB_InvalidateDCache_by_Addr((void *)adc_line, sizeof(adc_line));
+    // 读取 ADC 样本前先失效缓存，避免 DMA 写入被 CPU 缓存覆盖。
+    if (SCB->CCR & SCB_CCR_DC_Msk) 
+    {
+        SCB_InvalidateDCache_by_Addr((void *)adc_raw, sizeof(adc_raw));
     }
-    uint16_t raw = adc_line[0];
-    LcdKey current = decode(raw);
-    LcdKey pressed = LCD_KEY_NONE;
-    if (current == previous && current != held) {
-        held = current;
-        pressed = held;  /* 按下报告新键，松开报告 NONE。 */
+
+    LcdKey key_current = GetKey(adc_raw[0]);
+
+    if (key_current == key_last && key_current != held) 
+    {
+        return key_current;
     }
-    previous = current;
-    return (LcdKeySample){.raw = raw, .held = held, .pressed = pressed};
+    key_last = key_current;
+
+    return LCD_KEY_NONE;
 }
