@@ -3,8 +3,10 @@
 #include "adc.h"
 
 /* DMA 只写首个半字。整个缓存行独占，失效操作不会丢弃相邻变量。 */
-static volatile uint16_t adc_raw[16] __attribute__((section(".dma_buffer"), aligned(32)));
-static LcdKey key_last = LCD_KEY_NONE;
+volatile uint16_t adc_raw[16] __attribute__((section(".dma_buffer"), aligned(32)));
+LcdKey key_last = LCD_KEY_NONE;
+LcdKey key_perss = LCD_KEY_NONE;
+LcdKey key_hold = LCD_KEY_NONE;
 
 /**
  * 先校准再启动连续采集，失败返回 false。
@@ -13,7 +15,7 @@ bool LcdKey_init(void)
 {
     //ADC校准然后启动DMA连续采集
     if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK ||
-        HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_raw, 1) != HAL_OK) 
+        HAL_ADC_Start_DMA(&hadc1, (uint32_t *)&adc_raw[0], 1) != HAL_OK) 
     {
         return false;
     }
@@ -39,11 +41,11 @@ static LcdKey GetKey(uint16_t key_raw)
 /**
  * 扫描按键。返回值包含原始 ADC 样本、当前按住的键和新按下的键。若 ADC 还未启动或 DMA 错误，则报告 NONE。
  */
-LcdKey LcdKey_Scan(void)
+void LcdKey_Scan(void)
 {
     // 仅在 ADC 已启动且无错误时才使用 DMA 缓冲，否则丢弃历史消抖状态。
-    if (!started || HAL_ADC_GetError(&hadc1) != HAL_ADC_ERROR_NONE) {
-        return LCD_KEY_NONE;
+    if (HAL_ADC_GetError(&hadc1) != HAL_ADC_ERROR_NONE) {
+        return;
     }
     // 读取 ADC 样本前先失效缓存，避免 DMA 写入被 CPU 缓存覆盖。
     if (SCB->CCR & SCB_CCR_DC_Msk) 
@@ -53,11 +55,23 @@ LcdKey LcdKey_Scan(void)
 
     LcdKey key_current = GetKey(adc_raw[0]);
 
-    if (key_current == key_last && key_current != held) 
+    if (key_current == key_last && key_current != key_hold)
     {
-        return key_current;
+        key_hold = key_current;
+        if(key_hold != LCD_KEY_NONE && key_perss == LCD_KEY_NONE)//当按住值不为空值，并且菜单已将上次按键读取，才推送新键值，避免空值占据导致有效值被忽略
+        {
+            key_perss = key_hold;
+        }
     }
     key_last = key_current;
+}
 
-    return LCD_KEY_NONE;
+/**
+ * 读取上一次扫描到的新按键值，并清空该值。
+ */
+LcdKey LcdKey_ReadKey()
+{
+    LcdKey temp = key_perss;
+    key_perss = LCD_KEY_NONE;
+    return temp;
 }

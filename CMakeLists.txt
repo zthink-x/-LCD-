@@ -48,7 +48,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE APP_LCD_ENABLE=$<BOOL:$
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE APP/scheduler.c)
 if(APP_LCD_ENABLE)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-        APP/menu/menu.c
+        APP/ui/ui.c
         BSP/lcd/lcd_key.c
         BSP/lcd/lcd.c
     )
@@ -57,7 +57,7 @@ endif()
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     APP
-    APP/menu
+    APP/ui
     BSP/lcd
 )
 

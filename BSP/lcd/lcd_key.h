@@ -14,8 +14,9 @@ typedef enum {
     LCD_KEY_CENTER
 } LcdKey;
 
-
+extern volatile uint16_t adc_raw[16];
 bool LcdKey_init(void);
-LcdKey LcdKey_Scan(void);
+void LcdKey_Scan(void);
+LcdKey LcdKey_ReadKey(void);
 
 #endif

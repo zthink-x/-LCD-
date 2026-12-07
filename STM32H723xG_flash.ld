@@ -234,6 +234,7 @@ SECTIONS
   .dma_buffer (NOLOAD) : ALIGN(32)
   {
     *(.dma_buffer)
+    KEEP(*(.dma_buffer.lcd_tx))
     . = ALIGN(32);
   } >RAM_D1
   ._user_heap_stack (NOLOAD) :
