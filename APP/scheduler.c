@@ -3,7 +3,7 @@
 #include "tim.h"
 
 #if APP_LCD_ENABLE
-
+static bool key_ready;//按键初始化失败时停用扫键，控制环照常启动
 
 /* TIM7 中断置位，主循环清零。同一标志上积压的请求合并执行一次。 */
 static volatile uint8_t scan_flag = 0;
@@ -24,7 +24,7 @@ bool Scheduler_Init(void)
 #if APP_LCD_ENABLE
     
     LCD_init();
-    LcdKey_init();
+    key_ready = LcdKey_init();
     ui_init();
     
     
@@ -50,7 +50,7 @@ void Scheduler_Run(void)
     /* 先清标志再执行任务，任务执行期间到来的请求留给下一轮。 */
     if (scan_flag) {
         scan_flag = 0;
-        LcdKey_Scan();
+        if(key_ready) LcdKey_Scan();
 
     }
 

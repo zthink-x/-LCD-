@@ -24,7 +24,7 @@ static LcdRect rects[LCD_REGION_COUNT];//本轮全部的发送矩形
 static uint8_t rect_count;//发送矩形的数量
 static uint8_t rect_index;//当前处理的发送矩形索引
 
-static uint8_t rows_done;//发送的行数。用于处理发送矩形大于DMA缓冲区的情况
+static uint16_t rows_done;//当前矩形已发送的行数，竖屏最多280行
 static LcdRect current_block;//这个发送矩形中，本次DMA能装下的那一块
 
 static bool refresh_pending;
@@ -162,36 +162,45 @@ void LCD_ShowChar(uint16_t x, uint16_t y, char c,uint8_t size_y)
  */
 void LCD_ShowString(LcdShowStr *showstr)
 {
+    //安全检查
+    if(showstr->ColorRegion_index >= lcd_region_count) return;
+    if(showstr->len == 0u || showstr->len > LCD_WIDTH / 6u) return;
+    if(showstr->x >= LCD_WIDTH || showstr->y >= LCD_HEIGHT) return;
+    if(showstr->str == NULL) return;
+
     LcdColorRegion *region = &color_region[showstr->ColorRegion_index];
     //判断数据是否脏
-    if(region->done_flag && showstr->str == showstr->str_last && region->color[0] == showstr->Fcolor && region->color[1] == showstr->Bcolor){
+    if(region->done_flag 
+        && strncmp(showstr->str, showstr->str_last, showstr->len) == 0
+        && showstr->Fcolor == region->color[0]
+        && showstr->Bcolor == region->color[1]){
         return;
     }
-
     //检查字体高度是否合法
     if (showstr->size_y != 12u && showstr->size_y != 16u &&
         showstr->size_y != 24u && showstr->size_y != 32u) {
         return;
     }
-    const char *str = showstr->str;
-    uint16_t x = showstr->x;
-    uint16_t y = showstr->y;
-    uint8_t size_y = showstr->size_y;
-    while(*str != '\0')
+
+    uint8_t size_x = showstr->size_y / 2u;
+    size_t text_len = strnlen(showstr->str, showstr->len);
+    //按预留字位绘制，短字符串的尾部补空格
+    for(uint16_t i = 0; i < showstr->len; ++i)
     {
-        LCD_ShowChar(x, y, *str, size_y);
-        x += size_y / 2u;
-        ++str;
+        char c = ' ';
+        if(i < text_len) c = showstr->str[i];
+        LCD_ShowChar(showstr->x + i * size_x, showstr->y, c, showstr->size_y);
     }
-    showstr->str_last = showstr->str;
-    
+    memcpy(showstr->str_last, showstr->str, text_len);
+    showstr->str_last[text_len] = '\0';
+
     //更新配色表
     region->done_flag = 1; //标记该配色区域已刷新   
     region->dity_flag = 1; //标记该配色区域为脏
     //配色曲大小
     region->x = showstr->x;
     region->y = showstr->y;
-    region->width = strlen(showstr->str) * (showstr->size_y / 2u);
+    region->width = showstr->len * size_x;
     region->height = showstr->size_y;
     //配色信息
     region->color_last[0] = region->color[0];
@@ -204,9 +213,16 @@ void LCD_ShowString(LcdShowStr *showstr)
  */
 void LCD_ShowIntNum(LcdShowInt *showint)
 {
+    if(showint->ColorRegion_index >= lcd_region_count) return;
+    if(showint->len == 0u || showint->len > LCD_WIDTH / 6u) return;
+    if(showint->x >= LCD_WIDTH || showint->y >= LCD_HEIGHT) return;
+
     LcdColorRegion *region = &color_region[showint->ColorRegion_index];
     //判断数据是否脏
-     if (region->done_flag && showint->value == showint->value_last) {
+     if (region->done_flag 
+        && showint->value == showint->value_last
+        && showint->Fcolor == region->color[0]
+        && showint->Bcolor == region->color[1]) {
         return;
     }
     //检查字体高度是否合法
@@ -219,11 +235,16 @@ void LCD_ShowIntNum(LcdShowInt *showint)
     uint8_t size_x = showint->size_y / 2u;
     //将整数转换为字符串
     char buf[6];
-    uint8_t len = snprintf(buf, sizeof(buf), "%u", showint->value);
-    //依次显示每个字符
-    for(uint8_t i = 0; i < len; ++i)
+    uint16_t text_len = snprintf(buf, sizeof(buf), "%u", showint->value);
+    if(text_len < 0) return;
+
+    //短数字补空格，数字放不下时整栏显示横线
+    for(uint16_t i = 0; i < showint->len; ++i)
     {
-        LCD_ShowChar(showint->x + i * size_x, showint->y, buf[i], showint->size_y);
+        char c = ' ';
+        if(text_len > showint->len) c = '-';
+        else if(i < text_len) c = buf[i];
+        LCD_ShowChar(showint->x + i * size_x, showint->y, c, showint->size_y);
     }
 
     showint->value_last = showint->value;
@@ -234,7 +255,7 @@ void LCD_ShowIntNum(LcdShowInt *showint)
     //配色区大小
     region->x = showint->x;
     region->y = showint->y;
-    region->width = showint->size_y / 2u * (strlen(buf));
+    region->width = size_x * showint->len;
     region->height = showint->size_y;
     //配色信息
     region->color_last[0] = region->color[0];
@@ -247,12 +268,16 @@ void LCD_ShowIntNum(LcdShowInt *showint)
  */
 void LCD_ShowFloatNum(LcdShowFloat *showfloat)
 {
+    if(showfloat->ColorRegion_index >= lcd_region_count) return;
+    if(showfloat->len == 0u || showfloat->len > LCD_WIDTH / 6u) return;
+    if(showfloat->x >= LCD_WIDTH || showfloat->y >= LCD_HEIGHT) return;
+
     LcdColorRegion *region = &color_region[showfloat->ColorRegion_index];
     //判断数据是否脏
     if (region->done_flag 
-        && showfloat->value == showfloat->value_last 
-        && region->color[0] == region->color_last[0] 
-        && region->color[1] == region->color_last[1]) {
+        && memcmp(&showfloat->value, &showfloat->value_last, sizeof(float)) == 0
+        && showfloat->Fcolor == region->color[0] 
+        && showfloat->Bcolor == region->color[1]) {
         return;
     }
 
@@ -265,11 +290,17 @@ void LCD_ShowFloatNum(LcdShowFloat *showfloat)
 
     uint8_t size_x = showfloat->size_y / 2u;
     
-    char buf[sizeof(showfloat->value) + showfloat->precision + 2]; // +1 for decimal point, +1 for null terminator
-    uint8_t len = snprintf(buf, sizeof(buf), "%.*f", showfloat->precision, showfloat->value);
-    for(uint8_t i = 0; i < len; ++i)
+    char buf[showfloat->len + 1u]; //最多一行字符，另留结束符
+    int text_len = snprintf(buf, showfloat->len + 1u, "%.*f", showfloat->precision, showfloat->value);
+    if(text_len < 0) return;
+
+    //短数字补空格，数字放不下时整栏显示横线
+    for(uint16_t i = 0; i < showfloat->len; ++i)
     {
-        LCD_ShowChar(showfloat->x + i * size_x, showfloat->y, buf[i], showfloat->size_y);
+        char c = ' ';
+        if(text_len > showfloat->len) c = '-';
+        else if(i < text_len) c = buf[i];
+        LCD_ShowChar(showfloat->x + i * size_x, showfloat->y, c, showfloat->size_y);
     }
 
     showfloat->value_last = showfloat->value;
@@ -280,7 +311,7 @@ void LCD_ShowFloatNum(LcdShowFloat *showfloat)
     //配色区大小
     region->x = showfloat->x;
     region->y = showfloat->y;
-    region->width = showfloat->size_y / 2u * (strlen(buf));
+    region->width = size_x * showfloat->len;
     region->height = showfloat->size_y;
     //配色信息
     region->color_last[0] = region->color[0];
@@ -582,6 +613,7 @@ void LCD_CheckLoop()
        
             break;
 
+        case LCD_SPI_TX_CLEARING:
         case LCD_SPI_TX_ERROR:
             break;        
     }
@@ -591,8 +623,21 @@ void LCD_CheckLoop()
 /**
  * 清空屏幕
  */
-void LCD_Clear()
+bool LCD_Clear(void)
 {
+    //先接管SPI，旧DMA停止后再切换DC和CS。这里由主循环调用。
+    LcdTxStatus previous = tx_state;
+    tx_state = LCD_SPI_TX_CLEARING;
+    if(previous == LCD_SPI_TX_BUSY || previous == LCD_SPI_TX_ERROR)
+    {
+        if(HAL_SPI_Abort(&hspi1) != HAL_OK)
+        {
+            tx_state = LCD_SPI_TX_ERROR;
+            return false;
+        }
+    }
+    LCD_CS_disable();
+
     //清空1bpp画布
     memset(onebppCanva, 0, sizeof(onebppCanva));
     // 所有配色区域标记为未刷新
@@ -608,21 +653,32 @@ void LCD_Clear()
     static uint8_t black_row[LCD_WIDTH * 2u];
     uint16_t x = (USE_dirction >= 2) ? 20u : 0u;
     uint16_t y = (USE_dirction < 2) ? 20u : 0u;
-    LCD_txHeader(x, y, LCD_WIDTH, LCD_HEIGHT);
-    for (uint16_t i = 0; i < LCD_HEIGHT; ++i) {
-        HAL_SPI_Transmit(&hspi1, black_row, sizeof(black_row), HAL_MAX_DELAY);
+    HAL_StatusTypeDef status = LCD_txHeader(x, y, LCD_WIDTH, LCD_HEIGHT);
+    for (uint16_t i = 0; i < LCD_HEIGHT && status == HAL_OK; ++i) {
+        status = HAL_SPI_Transmit(&hspi1, black_row, sizeof(black_row), 10u);
     }
     LCD_CS_disable();
     
-    tx_state = LCD_SPI_TX_IDLE;
+    tx_state = (status == HAL_OK) ? LCD_SPI_TX_IDLE : LCD_SPI_TX_ERROR;
+    return status == HAL_OK;
 }
 
 
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 {
-    if(hspi == &hspi1)
+    if(hspi == &hspi1 && tx_state == LCD_SPI_TX_BUSY)
     {
         LCD_CS_disable();
         tx_state = LCD_SPI_TX_DONE;
+    }
+}
+
+//传输中途报错，释放片选，主循环跳过当前块后继续发送
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
+{
+    if(hspi == &hspi1 && tx_state == LCD_SPI_TX_BUSY)
+    {
+        LCD_CS_disable();
+        tx_state = LCD_SPI_TX_SKIPPED;
     }
 }

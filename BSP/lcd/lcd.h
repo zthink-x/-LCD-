@@ -41,7 +41,8 @@ typedef struct {
     uint16_t x, y; //字段左上角坐标
     uint8_t size_y; //字体高度，宽度为高度的一半
     const char *str; //字符串内容
-    char *str_last; //字符串上一次内容
+    char str_last[LCD_WIDTH / 6u + 1u]; //上次显示的文字副本
+    uint8_t len; //预留字位数
     uint16_t Fcolor; 
     uint16_t Bcolor;  
     uint8_t ColorRegion_index; //配色表索引
@@ -52,6 +53,7 @@ typedef struct {
     uint8_t size_y;//字体高度，宽度为高度的一半
     uint16_t value; //字段值 
     uint16_t value_last; //字段上一次值
+    uint8_t len; //预留字位数
     uint16_t Fcolor; 
     uint16_t Bcolor; 
     uint8_t ColorRegion_index; //配色表索引
@@ -60,9 +62,10 @@ typedef struct {
 typedef struct {
     uint16_t x,y; //字段左上角坐标
     uint8_t size_y;//字体高度，宽度为高度的一半
-    uint8_t  precision; //小数点精度
+    uint8_t  precision; //绘制时使用的小数位数，单独修改不触发重画
     float value; //字段值 
     float value_last; //字段上一次值
+    uint8_t len; //预留字位数，包括负号和小数点
     uint16_t Fcolor; 
     uint16_t Bcolor; 
     uint8_t ColorRegion_index; //配色表索引
@@ -94,13 +97,15 @@ typedef enum {
     LCD_SPI_TX_BUSY,
     LCD_SPI_TX_SKIPPED,
     LCD_SPI_TX_DONE,
-    LCD_SPI_TX_ERROR
+    LCD_SPI_TX_ERROR,
+    LCD_SPI_TX_CLEARING
 }LcdTxStatus;
 
 
 /* GPIO 和 SPI 就绪后调用，初始化期间包含面板复位和唤醒延时。 */
 void LCD_init(void);
-void LCD_Clear(void);
+/* 主循环立即清屏，旧DMA中止失败或写屏失败时返回false。 */
+bool LCD_Clear(void);
 /* 在 1bpp 画布上绘制 ASCII 字符或字符串，size_y 为字高（像素）。 */
 void LCD_ShowChar(uint16_t x, uint16_t y, char c, uint8_t size_y);
 void LCD_ShowString(LcdShowStr *showstr);

@@ -47,6 +47,8 @@ option(APP_LCD_ENABLE "Build the LCD menu and ADC keys" ON)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE APP_LCD_ENABLE=$<BOOL:${APP_LCD_ENABLE}>)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE APP/scheduler.c)
 if(APP_LCD_ENABLE)
+    # newlib-nano 的 snprintf 需要显式链接浮点格式化支持。
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE LINKER:-u,_printf_float)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         APP/ui/ui.c
         BSP/lcd/lcd_key.c
