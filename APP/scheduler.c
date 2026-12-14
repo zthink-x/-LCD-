@@ -1,4 +1,4 @@
-/* TIM6 驱动控制环，TIM7 分频调度扫键、菜单刷新，并检查传输超时。 */
+/* TIM6 驱动控制环，TIM7 分频调度扫键和菜单刷新。主循环检查 LCD 传输超时。 */
 #include "scheduler.h"
 #include "tim.h"
 
@@ -63,7 +63,7 @@ void Scheduler_Run(void)
 #endif
 }
 
-/* TIM6 每 2 ms 执行控制环。TIM7 每 10 ms 检查活动传输的截止时间并分频。 */
+/* TIM6 每 2 ms 执行控制环。TIM7 每 10 ms 分频产生扫键和刷新请求。 */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM6) {

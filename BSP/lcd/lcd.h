@@ -76,8 +76,8 @@ typedef struct {
     uint16_t width, height; //区域宽度和高度
     uint16_t color[2]; //区域颜色
     uint16_t color_last[2]; //区域上一次颜色
-    bool done_flag; //标记该配色区域是否已刷新
-    bool dity_flag; //标记该配色区域是否脏
+    bool done_flag; //画布上已有该字段，不能据此判断 SPI 发送成功
+    bool dity_flag; //等待纳入下一批发送矩形
 }LcdColorRegion;
 
 //配色表区域数组
@@ -91,20 +91,25 @@ typedef struct {
 }LcdRect;
 
 
+/* LCD 分块发送状态。主循环负责启动、超时、重发和清屏。
+ * SPI 回调仅在 BUSY 时发布本块结果，不修改画布、矩形队列或发送进度。 */
 typedef enum {
-    LCD_SPI_TX_IDLE,
-    LCD_SPI_TX_READY,
-    LCD_SPI_TX_BUSY,
-    LCD_SPI_TX_SKIPPED,
-    LCD_SPI_TX_DONE,
-    LCD_SPI_TX_ERROR,
-    LCD_SPI_TX_CLEARING
+    LCD_SPI_TX_IDLE,     // 可以接收下一批脏区，画布上仍可能有尚未提交的变化
+    LCD_SPI_TX_READY,    // 当前块待展开，发送缓冲区已可写
+    LCD_SPI_TX_BUSY,     // 已准备启动或正在执行 DMA，禁止复用发送缓冲区
+    LCD_SPI_TX_SKIPPED,  // 窗口头失败、启动失败、传输报错或超时，保留当前行号
+    LCD_SPI_TX_DONE,     // SPI 已完成当前块，主循环尚未把本块高度计入进度
+    LCD_SPI_TX_ERROR,    // 清屏失败，等待应用再次调用 LCD_Clear()
+    LCD_SPI_TX_CLEARING, // 主循环正在同步清屏，忽略旧传输的回调
+    LCD_SPI_TX_BACKOFF   // 未完成区域已重新标脏，延时后再检查总线并提交
 }LcdTxStatus;
 
 
 /* GPIO 和 SPI 就绪后调用，初始化期间包含面板复位和唤醒延时。 */
 void LCD_init(void);
-/* 主循环立即清屏，旧DMA中止失败或写屏失败时返回false。 */
+/* 主循环同步清屏，取消旧页面尚未完成的发送与重试。
+ * 返回 true 表示黑屏数据已发送完毕，可以绘制新页面。
+ * 返回 false 表示中止旧传输或写屏失败，应用应先重试清屏再绘制。 */
 bool LCD_Clear(void);
 /* 在 1bpp 画布上绘制 ASCII 字符或字符串，size_y 为字高（像素）。 */
 void LCD_ShowChar(uint16_t x, uint16_t y, char c, uint8_t size_y);
@@ -112,8 +117,12 @@ void LCD_ShowString(LcdShowStr *showstr);
 void LCD_ShowIntNum(LcdShowInt *showint);
 void LCD_ShowFloatNum(LcdShowFloat *showfloat);
 
-/* 画布刷新入口 */
+/* 主循环绘制完一帧后调用。空闲时将脏区整理成发送队列，返回时尚未发完。
+ * 若上一批仍在发送，本次调用保留脏标志，应用应在后续帧继续调用。 */
 void LCD_updata(void);
+/* 每轮主循环调用一次，即使没有新画面也要持续调用。
+ * DMA 超时检查和重试均在这里执行。若主循环长时间阻塞，
+ * 到期的处理会推迟到主循环恢复后，TIM7 中断不会代为执行。 */
 void LCD_CheckLoop(void);
 
 
